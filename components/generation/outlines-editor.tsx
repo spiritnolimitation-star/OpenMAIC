@@ -476,10 +476,12 @@ function SceneRow({
   const [keyPointDraft, setKeyPointDraft] = useState('');
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const descRef = useRef<HTMLTextAreaElement>(null);
+  const safeTitle = typeof outline.title === 'string' ? outline.title : '';
+  const safeDescription = typeof outline.description === 'string' ? outline.description : '';
 
   // Auto-resize textareas to content for the typography-first feel.
-  useAutoResize(titleRef, outline.title);
-  useAutoResize(descRef, outline.description);
+  useAutoResize(titleRef, safeTitle);
+  useAutoResize(descRef, safeDescription);
 
   const addKeyPoint = (raw: string) => {
     const trimmed = raw.trim();
@@ -598,14 +600,14 @@ function SceneRow({
         <div className="min-w-0 flex-1 space-y-1.5">
           {/* Title row */}
           <div className="flex items-start justify-between gap-2">
-            {!disabled && !outline.title.trim() && (
+            {!disabled && !safeTitle.trim() && (
               // Incomplete marker — a soft amber dot before a blank title. A
               // blank title blocks generation; the gate below counts how many.
               <span aria-hidden className="mt-[11px] h-2 w-2 shrink-0 rounded-full bg-amber-400" />
             )}
             <textarea
               ref={titleRef}
-              value={outline.title}
+              value={safeTitle}
               onChange={(event) => onUpdate({ title: event.target.value })}
               placeholder={t('generation.sceneTitlePlaceholder')}
               disabled={disabled}
@@ -650,7 +652,7 @@ function SceneRow({
           {/* Description */}
           <textarea
             ref={descRef}
-            value={outline.description}
+            value={safeDescription}
             onChange={(event) => onUpdate({ description: event.target.value })}
             placeholder={t('generation.sceneDescriptionPlaceholder')}
             disabled={disabled}
