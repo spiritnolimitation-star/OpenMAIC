@@ -40,6 +40,12 @@ import { resolveModelFromRequest } from '@/lib/server/resolve-model';
 import { sortDocumentImagesForVision } from '@/lib/document/bundle';
 import { resolveVisionImagesForPrompt } from '@/lib/persistence/resolve-vision-images';
 import { resolveVocationalActive } from '@/lib/config/feature-flags';
+import {
+  MAX_GENERATED_OUTLINES,
+  MAX_OUTLINE_STREAM_BYTES,
+  normalizeGeneratedOutline,
+  resolveOutlineOutputTokenLimit,
+} from '@/lib/generation/outline-validation';
 const log = createLogger('Outlines Stream');
 
 export const maxDuration = 300;
@@ -480,13 +486,10 @@ export async function POST(req: NextRequest) {
         };
 
         const MAX_STREAM_RETRIES = 2;
-        // Hard ceiling on the accumulated stream buffer. Legitimate outline
-        // JSON is small (tens of KB); anything past this is a runaway/degenerate
-        // generation and must not be allowed to grow the heap unbounded.
-        const MAX_OUTLINE_STREAM_BYTES = 512 * 1024;
-
         try {
           startHeartbeat();
+
+          const outlineOutputTokens = resolveOutlineOutputTokenLimit(modelInfo?.outputWindow);
 
           const streamParams = visionImages?.length
             ? {
@@ -498,7 +501,7 @@ export async function POST(req: NextRequest) {
                     content: buildVisionUserContent(prompts.user, visionImages),
                   },
                 ],
-                maxOutputTokens: modelInfo?.outputWindow,
+                maxOutputTokens: outlineOutputTokens,
                 // Tear down the upstream LLM request when the client disconnects,
                 // instead of letting it run to completion for a dead connection.
                 abortSignal: req.signal,
@@ -507,7 +510,7 @@ export async function POST(req: NextRequest) {
                 model: languageModel,
                 system: prompts.system,
                 prompt: prompts.user,
-                maxOutputTokens: modelInfo?.outputWindow,
+                maxOutputTokens: outlineOutputTokens,
                 abortSignal: req.signal,
               };
 
@@ -579,9 +582,17 @@ export async function POST(req: NextRequest) {
                 );
                 scanFrom = nextScanFrom;
                 for (const outline of newOutlines) {
+                  if (parsedOutlines.length >= MAX_GENERATED_OUTLINES) break;
+
+                  const validated = normalizeGeneratedOutline(outline, parsedOutlines.length + 1);
+                  if (!validated) {
+                    log.warn('Skipping outline object with no usable teaching content');
+                    continue;
+                  }
+
                   // Ensure ID and order
                   const enrichedBase = {
-                    ...outline,
+                    ...validated,
                     order: parsedOutlines.length + 1,
                   };
                   const normalized = taskEngineMode
@@ -596,6 +607,13 @@ export async function POST(req: NextRequest) {
                     index: parsedOutlines.length - 1,
                   });
                   controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+                }
+
+                if (parsedOutlines.length >= MAX_GENERATED_OUTLINES) {
+                  log.warn(
+                    `Outline count reached ${MAX_GENERATED_OUTLINES}; stopping the upstream stream`,
+                  );
+                  break;
                 }
               }
 
